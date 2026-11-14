@@ -122,6 +122,14 @@ python import_to_claude.py [--dry-run] [--cleanup]
 ### Companion script: `upload_extra_doc.py`
 Manually upload a single file to a Claude project. Useful for retroactively adding files that weren't part of the initial import.
 
+It needs the organization ID in addition to the session key. Find it in DevTools → Network on claude.ai: it is the UUID in any `/api/organizations/{org}/...` request.
+
+```bash
+export CLAUDE_SESSION_KEY='sk-ant-sid01-...'
+export CLAUDE_ORG_ID='<organization-uuid>'
+python upload_extra_doc.py "<project name>" path/to/file.md
+```
+
 ---
 
 ## Stage 4 — Import to Notion (`import_to_notion.py`)

@@ -46,6 +46,10 @@ def main():
         print("Usage: python upload_extra_doc.py <project_name> <file_path> [file_path2 ...]")
         sys.exit(1)
 
+    if not SESSION_KEY or not ORG_ID:
+        print("ERROR: Set CLAUDE_SESSION_KEY and CLAUDE_ORG_ID env vars")
+        sys.exit(1)
+
     project_name = sys.argv[1]
     file_paths = sys.argv[2:]
 
