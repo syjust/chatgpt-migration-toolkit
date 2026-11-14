@@ -6,6 +6,7 @@ import re
 import sys
 import time
 import bisect
+import tempfile
 import glob
 import mimetypes
 from datetime import datetime
@@ -39,6 +40,7 @@ NOTION_TOKEN = os.environ.get("NOTION_TOKEN", "")
 PARENT_PAGE_ID = "32f1b418-8894-8096-a82f-de4b1835cbae"
 
 MAX_RT_LEN = 2000
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_BLOCKS_PER_APPEND = 100
 RATE_LIMIT_DELAY = 0.35
 
@@ -1062,9 +1064,41 @@ def detect_mime(file_path):
     return "application/octet-stream", os.path.basename(file_path)
 
 
+def fit_image_to_upload_limit(file_path, work_dir, limit=MAX_UPLOAD_BYTES):
+    if os.path.getsize(file_path) <= limit:
+        return file_path
+
+    from PIL import Image
+
+    image = Image.open(file_path)
+    if image.mode in ("RGBA", "LA", "P"):
+        image = image.convert("RGBA")
+        flattened = Image.new("RGB", image.size, "white")
+        flattened.paste(image, mask=image.getchannel("A"))
+        image = flattened
+    else:
+        image = image.convert("RGB")
+
+    stem = os.path.splitext(os.path.basename(file_path))[0]
+    fitted = os.path.join(work_dir, f"{stem}.jpg")
+    for quality in (90, 80, 70):
+        image.save(fitted, "JPEG", quality=quality)
+        if os.path.getsize(fitted) <= limit:
+            return fitted
+    while os.path.getsize(fitted) > limit:
+        image = image.resize((image.width * 3 // 4, image.height * 3 // 4))
+        image.save(fitted, "JPEG", quality=70)
+    return fitted
+
+
 def upload_and_attach(client, page_id, file_path, content_type_hint):
+    if content_type_hint == "image_asset_pointer" and os.path.getsize(file_path) > MAX_UPLOAD_BYTES:
+        with tempfile.TemporaryDirectory() as work_dir:
+            fitted = fit_image_to_upload_limit(file_path, work_dir)
+            logger.info(f"    Re-encoded {os.path.basename(file_path)} to JPEG ({os.path.getsize(fitted) // 1024} KiB) for Notion upload limit")
+            return upload_and_attach(client, page_id, fitted, content_type_hint)
+
     mime, fname = detect_mime(file_path)
-    size = os.path.getsize(file_path)
 
     upload = rate_limited(client.file_uploads.create, **{
         "mode": "single_part",

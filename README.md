@@ -205,6 +205,10 @@ Estimated runtime for ~1,032 conversations: 30-35 minutes (~4,000-5,000 API call
 
 Some pointers have no matching file in the ChatGPT export (e.g. PDF page previews never exported); they are counted in the dry-run report but cannot be imported.
 
+### Oversized images
+
+Notion rejects files above 5 MiB on this workspace's plan. Images above `MAX_UPLOAD_BYTES` are re-encoded to JPEG (transparency flattened on white, quality 90 → 70, then downscaled if still too large) in a temporary file before upload; the source file is left untouched.
+
 ### Image placement
 
 The exported Markdown contains only message text, never image references. Images are therefore placed using the raw JSON:
