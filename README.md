@@ -20,10 +20,19 @@ pip install playwright notion-client httpx python-dotenv
 python -m playwright install chromium
 ```
 
-Source ChatGPT export must be in this directory:
+The scripts read the unzipped ChatGPT export from the scripts' own directory by default. To keep the toolkit separate from the data, set `CHATGPT_EXPORT_DIR` to the export directory (supported by `import_to_notion.py`):
+
+```bash
+CHATGPT_EXPORT_DIR=/path/to/chatgpt-export python import_to_notion.py --dry-run
+```
+
+The export directory contains:
 - `conversations-*.json` (raw conversation exports)
+- `export/conversations/` (Markdown produced by `export_archive.py`)
 - `dalle-generations/`, `user-*/`, `6*-*/audio/` (media)
 - `chat.html`, `user.json`, etc.
+
+`.env`, `.notion_db_id` and `import_to_notion.log` always live next to the script.
 
 ---
 
@@ -128,7 +137,7 @@ Each page contains:
 - **Content**: Full conversation rendered as Notion blocks with callout-based formatting:
   - User messages in blue callouts with a user icon
   - Assistant messages in grey callouts with a robot icon
-- **Media**: DALL-E images, audio recordings, and user-uploaded files inserted inline at their original position in the conversation
+- **Media**: DALL-E and image-generator outputs, audio recordings, and user-uploaded files inserted inline at their original position in the conversation
 
 ### Markdown to Notion conversion
 
@@ -191,7 +200,26 @@ Estimated runtime for ~1,032 conversations: 30-35 minutes (~4,000-5,000 API call
 | DALL-E | `file-service://file-{ID}` | `dalle-generations/file-{ID}-*.webp` |
 | User uploads | `sediment://file_{HASH}` | `file_{HASH}-*` in root |
 | Audio | `audio_asset_pointer: sediment://file_{HASH}` | `{conv_id}/audio/file_{HASH}-*.wav` |
-| Hash images | `sediment://HASH` | `HASH#file_*` in root |
+| Image generator (post-DALL-E) | `sediment://file_{HASH}` | `user-*/file_{HASH}-*.png` |
+| PDF page previews | `sediment://HASH#file_{ID}#p_N.jpg` | `HASH#file_{ID}#p_N.jpg-p_N.jpg` in root |
+
+Some pointers have no matching file in the ChatGPT export (e.g. PDF page previews never exported); they are counted in the dry-run report but cannot be imported.
+
+### Image placement
+
+The exported Markdown contains only message text, never image references. Images are therefore placed using the raw JSON:
+
+1. `_markdown_turns` lists the visible messages exactly like `export_archive.extract_messages` does (same filter, same timestamp sort), so turn *N* is the *N*-th `## User` / `## Assistant` / `## System` heading of the Markdown file.
+2. Each asset is anchored to a turn: its own message if visible (user upload), otherwise the nearest visible ancestor in the message tree (image generator tool output → the assistant request), falling back to the last visible message by timestamp.
+3. `md_to_notion_blocks` inserts the image right after the content of that turn; an asset without a turn is appended at the end of the page, never dropped.
+
+Audio keeps its text-snippet placement (the transcription text matches the message content).
+
+### Tests
+
+```bash
+python -m unittest discover -s tests
+```
 
 ### Notion API limits & workarounds
 
