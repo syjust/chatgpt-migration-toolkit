@@ -65,6 +65,13 @@ class BuildFileLookupTest(DataDirTestCase):
 
         self.assertEqual(lookup.get("sediment://file_000000007d74"), path)
 
+    def test_maps_pdf_page_previews_by_their_full_pointer(self):
+        path = self.touch("55036bdebd23287#file_00000000bcb0#p_14.jpg-p_14.jpg")
+
+        lookup = importer.build_file_lookup()
+
+        self.assertEqual(lookup.get("sediment://55036bdebd23287#file_00000000bcb0#p_14.jpg"), path)
+
 
 class BuildMediaIndexTest(DataDirTestCase):
     def setUp(self):
@@ -93,6 +100,17 @@ class BuildMediaIndexTest(DataDirTestCase):
             "sediment://file_gen2": 1,
             "sediment://file_gen3": 3,
         })
+
+    def test_anchors_untimestamped_asset_to_its_nearest_visible_ancestor(self):
+        conversation = _conversation()
+        conversation["mapping"]["t1"]["message"]["create_time"] = None
+        with open(os.path.join(self.data_dir, "conversations-000.json"), "w") as f:
+            json.dump([conversation], f)
+
+        media_index, _ = importer.build_media_and_conv_index()
+
+        turns = {ref["asset_pointer"]: ref["turn"] for ref in media_index["conv-1"]}
+        self.assertEqual(turns["sediment://file_gen1"], 1)
 
 
 MARKDOWN = """# Cover
@@ -131,10 +149,10 @@ def _summarize(blocks):
 class MarkdownImagePlacementTest(unittest.TestCase):
     def test_places_images_right_after_their_turn_without_markdown_reference(self):
         media = [
-            ("/x/upload1.jpg", "image_asset_pointer", 0),
-            ("/x/gen1.png", "image_asset_pointer", 1),
-            ("/x/gen2.png", "image_asset_pointer", 1),
-            ("/x/gen3.png", "image_asset_pointer", 3),
+            ("/x/upload1.jpg", "image_asset_pointer", "", 0),
+            ("/x/gen1.png", "image_asset_pointer", "", 1),
+            ("/x/gen2.png", "image_asset_pointer", "", 1),
+            ("/x/gen3.png", "image_asset_pointer", "", 3),
         ]
 
         blocks = importer.md_to_notion_blocks(MARKDOWN, media)
@@ -151,7 +169,7 @@ class MarkdownImagePlacementTest(unittest.TestCase):
         ])
 
     def test_appends_images_with_unknown_turn_at_the_end(self):
-        blocks = importer.md_to_notion_blocks(MARKDOWN, [("/x/orphan.png", "image_asset_pointer", None)])
+        blocks = importer.md_to_notion_blocks(MARKDOWN, [("/x/orphan.png", "image_asset_pointer", "", None)])
 
         self.assertEqual(_summarize(blocks)[-1], ("media", "orphan.png"))
 

@@ -5,6 +5,7 @@ import os
 import re
 import sys
 import time
+import bisect
 import glob
 import mimetypes
 from datetime import datetime
@@ -29,9 +30,10 @@ _sh.setFormatter(_fmt)
 logger.addHandler(_sh)
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 
-EXPORT_DIR = os.path.join(BASE_DIR, "export")
+DATA_DIR = os.path.abspath(os.environ.get("CHATGPT_EXPORT_DIR", BASE_DIR))
+EXPORT_DIR = os.path.join(DATA_DIR, "export")
 CONVOS_DIR = os.path.join(EXPORT_DIR, "conversations")
-DALLE_DIR = os.path.join(BASE_DIR, "dalle-generations")
+DALLE_DIR = os.path.join(DATA_DIR, "dalle-generations")
 
 NOTION_TOKEN = os.environ.get("NOTION_TOKEN", "")
 PARENT_PAGE_ID = "32f1b418-8894-8096-a82f-de4b1835cbae"
@@ -107,12 +109,44 @@ def _walk_tree_ordered(mapping):
     return ordered
 
 
+def _markdown_turns(mapping):
+    """Mirror export_archive.extract_messages: each visible message is one '## Role' turn in the markdown."""
+    visible = []
+    for nid, node in mapping.items():
+        msg = node.get("message")
+        if not msg or msg.get("author", {}).get("role", "") not in ("user", "assistant", "system"):
+            continue
+        parts = msg.get("content", {}).get("parts", [])
+        texts = [p if isinstance(p, str) else p.get("text") for p in parts
+                 if isinstance(p, str) or (isinstance(p, dict) and p.get("text"))]
+        if "\n".join(texts).strip():
+            visible.append((msg.get("create_time") or 0, nid))
+    visible.sort(key=lambda v: v[0])
+    turn_of_message = {nid: i for i, (_, nid) in enumerate(visible)}
+    return turn_of_message, [ts for ts, _ in visible]
+
+
+def _nearest_visible_ancestor_turn(mapping, nid, turn_of_message):
+    while nid:
+        if nid in turn_of_message:
+            return turn_of_message[nid]
+        nid = mapping.get(nid, {}).get("parent")
+    return None
+
+
+def _preceding_turn(turn_timestamps, ts):
+    if ts is None:
+        return None
+    turn = bisect.bisect_right(turn_timestamps, ts) - 1
+    return turn if turn >= 0 else None
+
+
 def build_media_and_conv_index():
     media_index = {}
     conv_meta = {}
     gizmo_names = {}
 
-    for scraped in glob.glob(os.path.join(BASE_DIR, "scraped", "gizmo_*.json")):
+    for scraped in glob.glob(os.path.join(DATA_DIR, "scraped", "gizmo_*.json")):
         data = json.load(open(scraped))
         g = data.get("gizmo", data)
         gid = g.get("id", "")
@@ -120,7 +154,7 @@ def build_media_and_conv_index():
         if gid and name:
             gizmo_names[gid] = name
 
-    for fname in sorted(glob.glob(os.path.join(BASE_DIR, "conversations-*.json"))):
+    for fname in sorted(glob.glob(os.path.join(DATA_DIR, "conversations-*.json"))):
         for c in json.load(open(fname)):
             cid = c["id"]
             title = c.get("title", "Untitled")
@@ -138,30 +172,36 @@ def build_media_and_conv_index():
             }
 
             mapping = c.get("mapping", {})
+            turn_of_message, turn_timestamps = _markdown_turns(mapping)
             for nid in _walk_tree_ordered(mapping):
-                node = mapping[nid]
-                msg = node.get("message")
+                msg = mapping[nid].get("message")
                 if not msg:
                     continue
                 role = msg.get("author", {}).get("role", "")
                 parts = msg.get("content", {}).get("parts", [])
                 text = ""
-                asset = None
+                assets = []
                 for p in parts:
                     if isinstance(p, dict):
                         if p.get("asset_pointer"):
-                            asset = p
+                            assets.append(p)
                         t = p.get("text", "")
                         if t:
                             text = t
                     elif isinstance(p, str) and p.strip():
                         text = p
-                if asset:
+                if not assets:
+                    continue
+                turn = _nearest_visible_ancestor_turn(mapping, nid, turn_of_message)
+                if turn is None:
+                    turn = _preceding_turn(turn_timestamps, msg.get("create_time"))
+                for asset in assets:
                     media_index.setdefault(cid, []).append({
                         "content_type": asset.get("content_type"),
                         "asset_pointer": asset["asset_pointer"],
                         "text": text,
                         "role": role,
+                        "turn": turn,
                     })
 
     return media_index, conv_meta
@@ -177,27 +217,35 @@ def build_file_lookup():
             file_id = m.group(1)
             lookup[f"file-service://{file_id}"] = f
 
-    for f in glob.glob(os.path.join(BASE_DIR, "file_*")):
+    for f in glob.glob(os.path.join(DATA_DIR, "file_*")):
         if os.path.isfile(f):
             name = os.path.basename(f)
             m = re.match(r"(file_[0-9a-f]+)", name)
             if m:
                 lookup[f"sediment://{m.group(1)}"] = f
 
-    for f in glob.glob(os.path.join(BASE_DIR, "file-*")):
+    for f in glob.glob(os.path.join(DATA_DIR, "user-*", "file_*")):
+        if os.path.isfile(f):
+            m = re.match(r"(file_[0-9a-f]+)", os.path.basename(f))
+            if m:
+                lookup[f"sediment://{m.group(1)}"] = f
+
+    for f in glob.glob(os.path.join(DATA_DIR, "file-*")):
         if os.path.isfile(f):
             name = os.path.basename(f)
             m = re.match(r"(file-[A-Za-z0-9]+)", name)
             if m:
                 lookup[f"file-service://{m.group(1)}"] = f
 
-    for f in glob.glob(os.path.join(BASE_DIR, "*#*")):
+    for f in glob.glob(os.path.join(DATA_DIR, "*#*")):
         if os.path.isfile(f):
             name = os.path.basename(f)
             hash_prefix = name.split("#")[0]
             lookup[f"sediment://{hash_prefix}"] = f
+            full_pointer = re.sub(r"-[^-#]+$", "", name)
+            lookup[f"sediment://{full_pointer}"] = f
 
-    for d in glob.glob(os.path.join(BASE_DIR, "*/audio")):
+    for d in glob.glob(os.path.join(DATA_DIR, "*/audio")):
         for f in glob.glob(os.path.join(d, "*.wav")):
             name = os.path.basename(f)
             m = re.match(r"(file_[0-9a-f]+)", name)
@@ -369,9 +417,9 @@ def md_to_notion_blocks(text, media_files=None):
     image_queue = []
     audio_queue = []
     if media_files:
-        for fpath, ct, entry_text in media_files:
+        for fpath, ct, entry_text, turn in media_files:
             if "image" in ct:
-                image_queue.append((fpath, ct))
+                image_queue.append((fpath, ct, turn))
             elif "audio" in ct:
                 audio_queue.append((fpath, ct, entry_text))
 
@@ -422,6 +470,8 @@ def md_to_notion_blocks(text, media_files=None):
         # Heading 2
         if line.startswith("## "):
             h2_text = line[3:].strip()
+            if MARKDOWN_TURN_HEADING.match(h2_text):
+                blocks.append({"__turn_start__": True})
             role_m = re.match(r"^(User|Assistant) _\d{2}:\d{2}_$", h2_text)
             if role_m:
                 blocks.append({
@@ -473,7 +523,7 @@ def md_to_notion_blocks(text, media_files=None):
                     "image": {"type": "external", "external": {"url": url}},
                 })
             elif img_idx < len(image_queue):
-                fpath, ct = image_queue[img_idx]
+                fpath, ct, _ = image_queue[img_idx]
                 img_idx += 1
                 blocks.append({"__media_placeholder__": True, "file_path": fpath, "content_type": ct})
             else:
@@ -599,8 +649,36 @@ def md_to_notion_blocks(text, media_files=None):
             else:
                 blocks.append({"__media_placeholder__": True, "file_path": fpath, "content_type": ct})
 
+    if img_idx < len(image_queue):
+        blocks = _place_images_after_their_turn(blocks, image_queue[img_idx:])
+    blocks = [b for b in blocks if not b.get("__turn_start__")]
+
     blocks = wrap_in_callouts(blocks)
     return blocks
+
+
+MARKDOWN_TURN_HEADING = re.compile(r"^(User|Assistant|System)( _\d{2}:\d{2}_)?$")
+
+
+def _place_images_after_their_turn(blocks, images):
+    turn_starts = [i for i, b in enumerate(blocks) if b.get("__turn_start__")]
+    insertions = {}
+    for fpath, ct, turn in images:
+        if turn is not None and 0 <= turn < len(turn_starts):
+            position = turn_starts[turn + 1] if turn + 1 < len(turn_starts) else len(blocks)
+        else:
+            position = None
+        insertions.setdefault(position, []).append(
+            {"__media_placeholder__": True, "file_path": fpath, "content_type": ct}
+        )
+
+    placed = []
+    for i, block in enumerate(blocks):
+        placed.extend(insertions.get(i, []))
+        placed.append(block)
+    placed.extend(insertions.get(len(blocks), []))
+    placed.extend(insertions.get(None, []))
+    return placed
 
 
 def wrap_in_callouts(blocks):
@@ -1121,7 +1199,7 @@ def main():
                 for ref in media_index[conv_id]:
                     local = file_lookup.get(ref["asset_pointer"])
                     if local:
-                        media_files_for_blocks.append((local, ref["content_type"], ref.get("text", "")))
+                        media_files_for_blocks.append((local, ref["content_type"], ref.get("text", ""), ref.get("turn")))
                         ct = ref["content_type"]
                         if "audio" in ct:
                             media_types.add("audio")
