@@ -2,3 +2,4 @@
 .env*
 __pycache__/
 .notion_db_id
+!CLAUDE.md
