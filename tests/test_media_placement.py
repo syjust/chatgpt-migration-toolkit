@@ -101,6 +101,23 @@ class BuildMediaIndexTest(DataDirTestCase):
             "sediment://file_gen3": 3,
         })
 
+    def test_indexes_python_chart_images_from_tool_metadata(self):
+        conversation = _conversation()
+        chart = _node("t3", "a2", "tool", ["Traceback-free output"], 203, "execution_output")
+        chart["message"]["metadata"] = {"aggregate_result": {"messages": [
+            {"message_type": "image", "image_url": "file-service://file-chart1"},
+        ]}}
+        conversation["mapping"]["t3"] = chart
+        with open(os.path.join(self.data_dir, "conversations-000.json"), "w") as f:
+            json.dump([conversation], f)
+
+        media_index, _ = importer.build_media_and_conv_index()
+
+        chart_refs = [r for r in media_index["conv-1"] if r["asset_pointer"] == "file-service://file-chart1"]
+        self.assertEqual(len(chart_refs), 1)
+        self.assertEqual(chart_refs[0]["content_type"], "image_asset_pointer")
+        self.assertEqual(chart_refs[0]["turn"], 3)
+
     def test_anchors_untimestamped_asset_to_its_nearest_visible_ancestor(self):
         conversation = _conversation()
         conversation["mapping"]["t1"]["message"]["create_time"] = None
