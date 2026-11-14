@@ -211,6 +211,10 @@ Estimated runtime for ~1,032 conversations: 30-35 minutes (~4,000-5,000 API call
 | Image generator (post-DALL-E) | `sediment://file_{HASH}` | `user-*/file_{HASH}-*.png` |
 | PDF page previews | `sediment://HASH#file_{ID}#p_N.jpg` | `HASH#file_{ID}#p_N.jpg-p_N.jpg` in root |
 
+Charts displayed by the code interpreter are referenced in `metadata.aggregate_result.messages[].image_url` (`file-service://file-{ID}`, stored in `dalle-generations/`) instead of the message content; they are indexed too.
+
+Files written by the code interpreter to its sandbox and offered as `sandbox:/mnt/data/...` download links are **not** part of the ChatGPT export and cannot be imported (the link is rendered as plain text).
+
 Some pointers have no matching file in the ChatGPT export (e.g. PDF page previews never exported); they are counted in the dry-run report but cannot be imported.
 
 ### Oversized images

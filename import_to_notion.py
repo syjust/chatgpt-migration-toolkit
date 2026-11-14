@@ -128,6 +128,16 @@ def _markdown_turns(mapping):
     return turn_of_message, [ts for ts, _ in visible]
 
 
+def _python_chart_assets(msg):
+    """Charts displayed by the code interpreter are referenced in metadata, not in content parts."""
+    outputs = msg.get("metadata", {}).get("aggregate_result", {}).get("messages") or []
+    return [
+        {"content_type": "image_asset_pointer", "asset_pointer": out["image_url"]}
+        for out in outputs
+        if out.get("message_type") == "image" and out.get("image_url")
+    ]
+
+
 def _nearest_visible_ancestor_turn(mapping, nid, turn_of_message):
     while nid:
         if nid in turn_of_message:
@@ -192,6 +202,7 @@ def build_media_and_conv_index():
                             text = t
                     elif isinstance(p, str) and p.strip():
                         text = p
+                assets.extend(_python_chart_assets(msg))
                 if not assets:
                     continue
                 turn = _nearest_visible_ancestor_turn(mapping, nid, turn_of_message)
