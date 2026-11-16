@@ -488,10 +488,11 @@ def md_to_notion_blocks(text, media_files=None):
             lang = line[3:].strip()
             code_lines = []
             i += 1
-            while i < len(lines) and not lines[i].startswith("```"):
+            while i < len(lines) and not lines[i].startswith("```") and not _is_turn_heading(lines[i]):
                 code_lines.append(lines[i])
                 i += 1
-            i += 1  # skip closing ```
+            if i < len(lines) and lines[i].startswith("```"):
+                i += 1
             code = "\n".join(code_lines)
             for chunk in chunk_text(code):
                 blocks.append({
@@ -703,6 +704,10 @@ def md_to_notion_blocks(text, media_files=None):
 
 
 MARKDOWN_TURN_HEADING = re.compile(r"^(User|Assistant|System)( _\d{2}:\d{2}_)?$")
+
+
+def _is_turn_heading(line):
+    return line.startswith("## ") and bool(MARKDOWN_TURN_HEADING.match(line[3:].strip()))
 
 
 def _place_images_after_their_turn(blocks, images):
