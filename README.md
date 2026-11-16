@@ -213,7 +213,7 @@ Estimated runtime for ~1,032 conversations: 30-35 minutes (~4,000-5,000 API call
 
 Charts displayed by the code interpreter are referenced in `metadata.aggregate_result.messages[].image_url` (`file-service://file-{ID}`, stored in `dalle-generations/`) instead of the message content; they are indexed too.
 
-Files written by the code interpreter to its sandbox and offered as `sandbox:/mnt/data/...` download links are **not** part of the ChatGPT export and cannot be imported (the link is rendered as plain text).
+Files written by the code interpreter to its sandbox and offered as `sandbox:/mnt/data/...` download links are **not** part of the ChatGPT export and cannot be imported: the link text is struck through and followed by a red note `(fichier non inclus dans l'export ChatGPT : <file>)`.
 
 Some pointers have no matching file in the ChatGPT export (e.g. PDF page previews never exported); they are counted in the dry-run report but cannot be imported.
 

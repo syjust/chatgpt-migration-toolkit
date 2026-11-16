@@ -393,7 +393,9 @@ def parse_inline(text):
         elif m.group(11):  # link
             link_text = m.group(11)
             link_url = m.group(12)
-            if link_url.startswith(("http://", "https://")):
+            if link_url.startswith("sandbox:"):
+                segments.append({"type": "text", "text": {"content": m.group(10)}})
+            elif link_url.startswith(("http://", "https://")):
                 for chunk in chunk_text(link_text):
                     segments.append({"type": "text", "text": {"content": chunk, "link": {"url": link_url}}})
             else:
@@ -409,7 +411,37 @@ def parse_inline(text):
         for chunk in chunk_text(text[pos:]):
             segments.append({"type": "text", "text": {"content": chunk}})
 
+    segments = _mark_unexported_sandbox_files(segments)
     return segments if segments else [{"type": "text", "text": {"content": " "}}]
+
+
+SANDBOX_REFERENCE = re.compile(r"\[([^\]]+)\]\((sandbox:[^)\s]+)\)|(sandbox:/mnt/data/[^\s)\]]+)")
+
+
+def _mark_unexported_sandbox_files(segments):
+    """Code-interpreter sandbox files are never part of the ChatGPT export: say so instead of showing a dead link."""
+    marked = []
+    for seg in segments:
+        content = seg["text"]["content"]
+        annotations = seg.get("annotations", {})
+        pos = 0
+        for m in SANDBOX_REFERENCE.finditer(content):
+            if m.start() > pos:
+                marked.append({**seg, "text": {**seg["text"], "content": content[pos:m.start()]}})
+            path = m.group(2) or m.group(3)
+            note = f"(fichier non inclus dans l'export ChatGPT : {os.path.basename(path)})"
+            if m.group(1):
+                marked.append({"type": "text", "text": {"content": m.group(1)},
+                               "annotations": {**annotations, "strikethrough": True}})
+                marked.append({"type": "text", "text": {"content": " "}, "annotations": dict(annotations)})
+            marked.append({"type": "text", "text": {"content": note},
+                           "annotations": {**annotations, "italic": True, "color": "red"}})
+            pos = m.end()
+        if pos == 0:
+            marked.append(seg)
+        elif pos < len(content):
+            marked.append({**seg, "text": {**seg["text"], "content": content[pos:]}})
+    return marked
 
 
 def clamp_rich_text(segments):
